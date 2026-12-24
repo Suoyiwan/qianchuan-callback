@@ -4,22 +4,104 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src http://127.0.0.1:8787/oauth/callback; base-uri 'none'; form-action 'none'">
+  <script>
+    (() => {
+      let params = new URLSearchParams(location.search);
+      history.replaceState(null, '', location.pathname);
+      if (window.top !== window.self || params.has('error') || params.has('error_description')) return;
+
+      const single = key => params.getAll(key).length === 1 ? params.get(key) : '';
+      let authCode = single('auth_code');
+      let state = single('state');
+      params = null;
+      if (!/^[^\s\x00-\x1f\x7f]{1,2048}$/.test(authCode)) return;
+      const paired = /^QC\.[a-f0-9]{48}$/.test(state);
+
+      document.addEventListener('DOMContentLoaded', () => {
+        const status = document.getElementById('status');
+        const code = document.getElementById('code');
+        const copy = document.getElementById('copy');
+        const connect = document.getElementById('connect');
+        const note = document.getElementById('connection-status');
+        const feedback = document.getElementById('copy-status');
+        function clear() {
+          authCode = state = '';
+          code.textContent = feedback.textContent = '';
+          code.hidden = copy.disabled = connect.disabled = true;
+          status.textContent = '尚未收到授权码';
+        }
+        window.addEventListener('pagehide', () => {
+          clear();
+          note.textContent = '';
+        }, { once: true });
+        status.textContent = '已收到一次性授权码';
+        code.textContent = authCode;
+        code.hidden = copy.disabled = false;
+        connect.disabled = !paired;
+        if (paired) note.textContent = '仅在你刚从本机发起授权时点击。授权码和校验信息只发送到本机千川连接器（127.0.0.1:8787）。浏览器可能询问是否允许访问本地网络。';
+        if (!paired) note.textContent = '缺少有效的本机校验信息，请从 Codex 重新发起授权。';
+
+        copy.addEventListener('click', async event => {
+          if (!event.isTrusted || copy.disabled || !authCode) return;
+          try {
+            await navigator.clipboard.writeText(authCode);
+            if (authCode) feedback.textContent = '授权码已复制。';
+          } catch {
+            feedback.textContent = '复制失败，请确认页面使用 HTTPS 后重试。';
+          }
+        });
+
+        connect.addEventListener('click', async event => {
+          if (!event.isTrusted || !paired || !authCode || connect.disabled) return;
+          connect.disabled = copy.disabled = true;
+          feedback.textContent = '';
+          note.textContent = '正在连接本机千川服务…';
+          const target = new URL('http://127.0.0.1:8787/oauth/callback');
+          target.searchParams.set('auth_code', authCode);
+          target.searchParams.set('state', state);
+          try {
+            // Only the local connector can verify the returned state and confirm authorization.
+            await fetch(target, {
+              mode: 'no-cors', credentials: 'omit', cache: 'no-store',
+              referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(30000)
+            });
+            if (!authCode) return;
+            clear();
+            status.textContent = '已发送本机连接请求';
+            note.textContent = '请回到 Codex 查看授权结果。现在可以关闭此页。';
+          } catch {
+            if (!authCode) return;
+            note.textContent = '暂时无法确认连接。请先回 Codex 查看结果。若仍在等待，请检查浏览器的本地网络权限，再点“连接本机”。';
+            connect.disabled = copy.disabled = false;
+          }
+        });
+      }, { once: true });
+    })();
+  </script>
   <title>巨量引擎授权回调</title>
   <style>
     :root { color-scheme: light; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #18202a; background: #f6f8fa; }
     * { box-sizing: border-box; }
-    body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 24px; }
+    body { min-height: 100vh; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px; }
     main { width: min(100%, 560px); background: #fff; border: 1px solid #dce2e8; border-radius: 8px; padding: 28px; }
     h1 { margin: 0 0 10px; font-size: 22px; line-height: 1.35; }
     p { margin: 0; color: #465363; line-height: 1.65; }
     #status { margin: 24px 0 14px; font-weight: 600; color: #18202a; }
-    #code { display: block; min-height: 48px; padding: 12px; border: 1px solid #dce2e8; border-radius: 6px; background: #f6f8fa; overflow-wrap: anywhere; user-select: text; }
+    #code:not([hidden]) { display: block; min-height: 48px; padding: 12px; border: 1px solid #dce2e8; border-radius: 6px; background: #f6f8fa; overflow-wrap: anywhere; user-select: text; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0 12px; }
+    #copy:not(:disabled) { color: #1745a7; background: #e9efff; }
+    #connection-status { margin-top: 12px; font-size: 14px; }
     button { min-height: 44px; margin-top: 16px; padding: 0 16px; border: 0; border-radius: 6px; background: #155eef; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
     button:disabled { background: #aeb8c4; cursor: not-allowed; }
     button:focus-visible { outline: 3px solid #91b4ff; outline-offset: 2px; }
-    #copy-status { min-height: 24px; margin-top: 10px; font-size: 14px; }
+    #copy-status:not(:empty) { margin-top: 10px; font-size: 14px; }
     .notice { margin-top: 24px; padding-top: 18px; border-top: 1px solid #e7ebef; font-size: 14px; }
+    @media (max-width: 480px) {
+      body { padding: 12px; }
+      main { padding: 18px; }
+      button { flex: 1 0 auto; padding-inline: 10px; }
+    }
   </style>
 </head>
 <body>
@@ -27,35 +109,13 @@
     <h1>巨量引擎授权回调</h1>
     <p id="status" role="status" aria-live="polite">尚未收到授权码</p>
     <code id="code" hidden></code>
-    <button id="copy" type="button" disabled>复制授权码</button>
+    <div class="actions">
+      <button id="connect" type="button" disabled aria-describedby="connection-status">连接本机</button>
+      <button id="copy" type="button" disabled>复制授权码</button>
+    </div>
+    <p id="connection-status" role="status" aria-live="polite"></p>
     <p id="copy-status" role="status" aria-live="polite"></p>
     <p class="notice">授权码仅供自己的本机连接页使用，请勿填写问卷或转交他人。复制使用后请关闭本页。</p>
   </main>
-  <script>
-    const authCode = new URLSearchParams(window.location.search).get('auth_code');
-    window.history.replaceState(null, '', window.location.pathname);
-
-    const status = document.getElementById('status');
-    const code = document.getElementById('code');
-    const copy = document.getElementById('copy');
-    const copyStatus = document.getElementById('copy-status');
-
-    if (authCode) {
-      status.textContent = '已收到一次性授权码';
-      code.textContent = authCode;
-      code.hidden = false;
-      copy.disabled = false;
-    }
-
-    copy.addEventListener('click', async () => {
-      if (!authCode) return;
-      try {
-        await navigator.clipboard.writeText(authCode);
-        copyStatus.textContent = '授权码已复制。';
-      } catch {
-        copyStatus.textContent = '复制失败，请确认页面使用 HTTPS 后重试。';
-      }
-    });
-  </script>
 </body>
 </html>
